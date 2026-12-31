@@ -29,13 +29,31 @@ button{font:inherit;cursor:pointer;background:none;border:2px solid currentColor
 #bar{height:8px;background:#a3001b;width:0;margin-top:16px}
 #cast{margin:18px 0 0;color:#cfd3ea}
 s{opacity:.5;text-decoration-color:#e0334c;text-decoration-thickness:3px}
+#art{overflow:hidden}
+#art.enter{animation:enter .9s ease-out}
+#art svg .rain{animation:rain .5s linear infinite}
+.bolt{animation:bolt 7s .2s infinite}
+.eyes{animation:eyes 5s infinite;opacity:0}
+#scare{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000d;pointer-events:none;opacity:0;visibility:hidden;z-index:9}
+#scare svg{width:min(90vw,70vh)}
+#scare.on{animation:scare .8s ease-out}
+.shake{animation:shake .6s}
+@keyframes scare{0%{opacity:1;visibility:visible;transform:scale(.5)}20%{transform:scale(1.15)}75%{opacity:1}100%{opacity:0;visibility:visible;transform:scale(1.4)}}
+@keyframes shake{20%,60%{transform:translate(-9px,5px)}40%,80%{transform:translate(9px,-5px)}}
+@keyframes enter{from{filter:brightness(0);transform:scale(1.08)}}
+@keyframes rain{to{transform:translate(-4px,14px)}}
+@keyframes bolt{0%{opacity:.7}6%,100%{opacity:0}}
+@keyframes eyes{40%,75%{opacity:1}55%{opacity:0}}
+@media(prefers-reduced-motion:reduce){#art.enter,#art .rain,.bolt,.eyes,.shake{animation:none}#scare.on{animation:hold .8s}@keyframes hold{0%,90%{opacity:1;visibility:visible}}}
+#art .flicker,#art .drift{animation:none}
+#art svg{filter:saturate(.85) contrast(1.08)}
 </style><meta name="theme-color" content="#0d1022">
 </head><body><main>
 <header><span id="tempo">Sound starts when you do</span><button id="mute">Mute</button></header>
 <div id="page"><h1>The Hollow House</h1><div id="art"></div><h2 id="slug">A horror picture in one night</h2>
 <p id="text">Four friends. One rented farmhouse. You decide what they do, and not all of them have to reach the credits.
 
-Turn your sound up. Press 1, 2 or 3, or tap a choice.</p>
+Turn your sound up. Warning: loud noises, jump scares and flashes. Press a number key or tap a choice.</p>
 <div id="choices"></div><div id="bar"></div></div>
 <p id="cast"></p></main>
 <script>
@@ -76,7 +94,7 @@ function sting(){const t=ac.currentTime;[73,74,79,80,85].forEach(n=>tone(n,t,1.3
 function startAudio(){
   if(ac){ac.resume();return;}
   ac=new(window.AudioContext||window.webkitAudioContext)();
-  master=ac.createGain();master.gain.value=muted?0:.8;master.connect(ac.destination);
+  master=ac.createGain();master.gain.value=muted?0:.8;const lim=ac.createDynamicsCompressor();master.connect(lim);lim.connect(ac.destination);
   nextT=ac.currentTime+.1;
   setInterval(()=>{
     if(nextT<ac.currentTime)nextT=ac.currentTime+.05;
@@ -200,6 +218,198 @@ function pick(ch){
   go(ch.win?'end:'+ch.win:ch.to,note);
 }
 function reset(){alive=['Maya','Dex','Priya','Theo'];items=new Set();}
+/* ---- scarier sound and animation ---- */
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let wet,noiseBuf;
+function noise(t,len,freq,vol,type='lowpass',to){
+  const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+  s.buffer=noiseBuf;s.loop=true;f.type=type;f.frequency.setValueAtTime(freq,t);
+  if(to)f.frequency.exponentialRampToValueAtTime(to,t+len);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
+  s.connect(f).connect(g).connect(master);s.start(t);s.stop(t+len);
+}
+function sweep(a,b,t,len,vol,type='sawtooth',wob=0){
+  const o=ac.createOscillator(),g=ac.createGain();o.type=type;
+  o.frequency.setValueAtTime(a,t);o.frequency.exponentialRampToValueAtTime(b,t+len);
+  if(wob){const l=ac.createOscillator(),d=ac.createGain();l.frequency.value=wob;d.gain.value=a*.07;l.connect(d).connect(o.frequency);l.start(t);l.stop(t+len);}
+  g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(vol,t+.04);g.gain.exponentialRampToValueAtTime(.001,t+len);
+  o.connect(g).connect(master);o.start(t);o.stop(t+len);
+}
+const SFX={
+  knock:t=>[0,.55,1.1].forEach(d=>{noise(t+d,.18,300,1);sweep(110,50,t+d,.2,.6,'sine');}),
+  creak:t=>sweep(190,330,t,1.3,.08,'sawtooth',23),
+  scrape:t=>noise(t,1.8,2600,.25,'bandpass',600),
+  slam:t=>{noise(t,.7,1800,1,'lowpass',80);sweep(90,30,t,.8,.8,'sine');},
+  thunder:t=>{noise(t,3,500,.9,'lowpass',50);sweep(55,28,t,2.5,.4,'sine');},
+  steps:t=>[0,.6,1.2,1.75,2.2].forEach((d,i)=>noise(t+d,.14,220,.35+i*.15)),
+  breath:t=>[0,1.4].forEach(d=>noise(t+d,1,700,.18,'bandpass',300)),
+  scream:t=>{sweep(900,1500,t,.35,.22,'sawtooth',31);sweep(1500,350,t+.35,.9,.18,'sawtooth',27);noise(t,1,3000,.3,'bandpass');},
+};
+const fx=n=>{if(ac)SFX[n](ac.currentTime+.05);};
+const oStart=startAudio;
+startAudio=()=>{
+  const first=!ac;oStart();if(!first)return;
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
+  noiseBuf.getChannelData(0).forEach((_,i,a)=>a[i]=Math.random()*2-1);
+  const imp=ac.createBuffer(2,ac.sampleRate*2.5,ac.sampleRate);
+  for(let c=0;c<2;c++)imp.getChannelData(c).forEach((_,i,a)=>a[i]=(Math.random()*2-1)*Math.pow(1-i/a.length,3));
+  wet=ac.createConvolver();wet.buffer=imp;const g=ac.createGain();g.gain.value=.35;
+  master.connect(wet).connect(g).connect(ac.destination);
+  const off=ac.createGain();off.gain.value=muted?0:1;wet.disconnect();wet.connect(off).connect(g);
+  $('mute').addEventListener('click',()=>off.gain.value=muted?0:1);
+};
+const oPlay=play;
+play=(s,t)=>{
+  oPlay(s,t);
+  if(['uneasy','tense','chase'].includes(mood)&&s%4<2)sweep(75,35,t,.18,s%4?.3:.55,'sine');
+  if(s%32===0&&mood!=='dawn'&&mood!=='dead'){sweep(hz(27),hz(26),t,7,.09);sweep(hz(27.4),hz(26),t,7,.07);}
+  if((mood==='tense'||mood==='uneasy')&&s%24===17)sweep(hz(88),hz(94),t,2.4,.035,'sawtooth',7);
+};
+const MASK='<svg viewBox="0 0 100 120"><path d="M50 5Q95 8 88 62Q92 100 70 116L50 104L30 116Q8 100 12 62Q5 8 50 5Z" fill="#8d7a5c"/><path d="M20 45L44 52L40 66L22 60ZM80 45L56 52L60 66L78 60Z" fill="#000"/><circle cx="33" cy="56" r="3" fill="#ff1030"/><circle cx="67" cy="56" r="3" fill="#ff1030"/><path d="M26 88L36 80L44 92L52 80L60 92L68 80L76 87" fill="none" stroke="#1a0c06" stroke-width="3"/><path d="M50 8L47 40M43 16l13 3M42 27l12 3M41 37l12 2" stroke="#3b2a1a" stroke-width="1.5"/></svg>';
+const box=document.createElement('div');box.id='scare';box.innerHTML=MASK;box.setAttribute('aria-hidden','true');document.body.append(box);
+function anim(el,cls){el.classList.remove(cls);void el.offsetWidth;el.classList.add(cls);}
+function scare(){fx('scream');fx('slam');anim(box,'on');if(!still)anim(document.querySelector('main'),'shake');if(navigator.vibrate)navigator.vibrate([90,40,200]);}
+const oSting=sting;sting=()=>{oSting();scare();};
+const CUE={start:'thunder',wood:'scrape',hall:'thunder',cellar:'creak',attic:'creak',knock:'knock',run:'slam',truck:'slam',woods:'steps',boat:'scrape',road:'steps'};
+const oGo=go;
+go=(id,note)=>{
+  oGo(id,note);
+  if(mood==='dead'||mood==='dawn')return;
+  if(CUE[id])fx(CUE[id]);if(id==='boat'||id==='attic')fx('breath');
+  const svg=$('art').firstChild;let extra='';
+  if(['start','run','woods','road'].includes(id))extra+='<g class="rain">'+many(60,i=>L(`M${rnd(i,340)} ${rnd(i+7,150)-20}l-4 14`,'#cfe0ff',.6,.4))+'</g>';
+  if(['start','hall','attic','knock'].includes(id))extra+='<rect class="bolt" width="320" height="150" fill="#fff" opacity="0"/>';
+  if(['wood','cellar','woods','boat'].includes(id))extra+='<g class="eyes">'+O(289,82,2.4,'#ff1030')+O(299,82,2.4,'#ff1030')+'</g>';
+  svg.insertAdjacentHTML('beforeend',extra);
+  anim($('art'),'enter');
+};
+/* ---- more places and endings ---- */
+const E={
+ sleep:['LULLABY','The four notes play. The axe thuds to the floor. Elias curls up like a child and sleeps.'],
+ ride:['THE HITCHHIKERS','The driver floors it. In the mirror, the tall shape only watches.'],
+ dawn:['FIRST LIGHT','Grey light. The footsteps circle once, then retreat to the house.'],
+ rest:['LAID TO REST','You set the music box on the headstone. He kneels beside it, rests his sacked head against her name, and does not get up again.'],
+ mask:['THE NEW CARETAKER','The burlap is warm. It fits perfectly. The others call your name, but that is not your name any more. There is wood to cut.'],
+ fire:['BURN IT DOWN','The curtains catch, then the portrait, then everything. A tall figure stands in the upstairs window until the roof folds in.'],
+ ashes:['THE BAIT','He follows the scream inside. You drop the match and bar the door. It works. Nobody will talk about the price.'],
+ lake:['FAR SHORE','You row until your palms split. He stands on the jetty, unable or unwilling to cross, and slowly raises one hand. Goodbye, or see you soon.'],
+ mother:['COME INSIDE','Wrapped in her shawl, you sing. He takes your hand like a little boy, walks you home, and lets your friends leave. He will not let you.'],
+ name:['SAY HIS NAME','"Elias," you say. "It was not your fault." Nobody has said his name in thirty years. The axe slips from his fingers.'],
+ dead:['NO SURVIVORS',''],
+};
+Object.assign(D,{
+ 'Try the locked study':'The key is still in the door, on the outside.',
+ 'Pocket the matches':'A full box. Old timber burns fast.',
+ 'Take her shawl':'It still smells of lavender. He would know it anywhere.',
+ 'Follow the candles to the graves':'Someone has been keeping them lit.',
+ 'Circle back and burn the house':'He cannot keep what is not there.',
+ 'Light it from the porch':'Quick, quiet, and pray he is inside.',
+ 'Lure him inside first':'It will certainly work. Someone has to be heard.',
+ 'Set the music box on her grave':'Give it back to the one who played it.',
+ 'Put on the mask half buried here':'He might not hunt one of his own.',
+ 'Stand up and speak to him':'Stop running. Only wise if you know who he is.',
+ 'Row across the lake':'The boat leaks, but water may stop him.',
+ 'Wear the shawl and sing':'Be the one person he obeys.',
+});
+S.study=['tense','INT. STUDY',()=>'Dust lies thick everywhere except the desk. A diary is open to its last page: "If he wakes, sing to him, or call him by his name."\n\nA box of matches sits by the lamp. A grey shawl hangs on the chair, as if she has only just stood up.',()=>[c('Pocket the matches','knock',{get:'matches'}),c('Take her shawl','knock',{get:'shawl'})]];
+S.grave=['uneasy','EXT. FAMILY GRAVES',()=>'Stubby candles ring a single headstone. The wax is soft. Fresh wildflowers lie across a woman’s name, and beside them a second, smaller grave has been dug and left empty.\n\nHeavy boots are coming through the ferns.',()=>[
+ ...(items.has('box')?[c('Set the music box on her grave','end',{win:'rest'})]:[]),
+ c('Put on the mask half buried here','end',{win:'mask'}),
+ c('Stand up and speak to him',items.has('lore')?'end':'road',items.has('lore')?{win:'name'}:{die:'next'}),
+ c('Head for the road','road')]];
+S.burn=['tense','EXT. PORCH',()=>'The house waits with its door wide open. The boards are bone dry. Your hands shake so badly that the matches rattle.',()=>[c('Light it from the porch','end',{win:'fire'}),c('Lure him inside first','end',{die:'next',win:'ashes'})]];
+const more=(k,f)=>{const o=S[k][3];S[k][3]=()=>[...o(),...f()];};
+more('hall',()=>[c('Try the locked study','study')]);
+more('woods',()=>[c('Follow the candles to the graves','grave'),...(items.has('matches')?[c('Circle back and burn the house','burn')]:[])]);
+more('boat',()=>[c('Row across the lake','end',{win:'lake'})]);
+more('road',()=>items.has('shawl')?[c('Wear the shawl and sing','end',{win:'mother'})]:[]);
+ART.study=['#1a120e','#38261c',()=>many(3,r=>R(20,18+r*30,100,3,'#6a4a32')+many(12,i=>R(24+i*8,r*30+rnd(i+r,6),6,18-rnd(i+r,6),['#7a2433','#35566a','#8a7a4a'][(i+r)%3])))+R(150,95,140,8,'#6a4a32')+L('M162 103v45M278 103v45','#4a3428',7)+glow(250,70,34)+P('M238 66h26l6 16h-38Z',Y)+R(249,82,4,13,K)+R(180,88,44,7,'#d8cdb4')+R(232,89,14,6,'#a3001b')+P('M132 60q18-14 34 0l8 62h-50Z','#7d808c')];
+ART.grave=['#090d1e','#243352',()=>stars()+moon(55,35,13)+tree(285,135,1.4)+R(0,128,320,22,'#10140f')+P('M130 135V75q30-34 60 0v60Z','#6b7080')+L('M160 70v28M149 80h22',K,3)+P('M215 135h55l-7 12h-41Z',K)+[105,120,200,214].map(x=>glow(x,122,12)+R(x-2,122,5,13,'#e8dfc8')+O(x+.5,119,2.5,Y)).join('')+grass(138)+fog(125)];
+ART.burn=['#160c24','#5a2430',()=>stars()+house()+glow(160,126,26)+L('M150 140l10-14','#d8b080',2)+O(161,124,4,Y)+R(0,138,320,12,K)];
+Object.assign(CUE,{study:'creak',grave:'steps',burn:'breath'});
+const eGo=go;
+go=(id,note)=>{
+  eGo(id,note);
+  const key=!has('Maya')?'dead':id.startsWith('end:')?id.slice(4):null;
+  if(!key)return;
+  let found=[key];
+  try{found=[...new Set([...JSON.parse(localStorage.getItem('hollow-ends')||'[]'),key])];localStorage.setItem('hollow-ends',JSON.stringify(found));}catch(e){}
+  const [title,body]=E[key];
+  $('slug').textContent='ENDING: '+title;
+  if(key!=='dead')$('text').textContent=(note?note+'\n\n':'')+body+'\n\nSurvivors: '+alive.join(', ')+'.';
+  if(key==='fire'||key==='ashes'){draw('burn');$('art').firstChild.insertAdjacentHTML('beforeend',many(14,i=>P(`M${96+i*9} 135q-10-${20+rnd(i,30)} 4-${38+rnd(i,45)}q12 ${22+rnd(i,20)} 8 ${38+rnd(i,45)}Z`,i%2?'#ff8a1f':Y,.85)));}
+  $('text').textContent+='\n\nEndings found: '+found.length+' of '+Object.keys(E).length+'.';
+};
+/* ---- original score: "Elias's Lullaby" ---- */
+function voice(n,t,len,vol,o={}){
+  const g=ac.createGain(),f=ac.createBiquadFilter();
+  f.type=o.band?'bandpass':'lowpass';f.frequency.value=o.band||o.cut||3000;if(o.band)f.Q.value=4;
+  g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(vol,t+(o.att||.01));g.gain.exponentialRampToValueAtTime(.001,t+len);
+  f.connect(g).connect(master);
+  (o.det||[0]).forEach(d=>{
+    const s=ac.createOscillator();s.type=o.type||'sawtooth';s.frequency.value=hz(n);s.detune.value=d;
+    if(o.vib){const l=ac.createOscillator(),a=ac.createGain();l.frequency.value=5.2;a.gain.value=hz(n)*.012;l.connect(a).connect(s.frequency);l.start(t);l.stop(t+len);}
+    s.connect(f);s.start(t);s.stop(t+len+.05);
+  });
+}
+const strings=(n,t,len,v)=>voice(n,t,len,v,{det:[-9,0,8],cut:1500,att:len*.35});
+const piano=(n,t,v)=>[[0,1],[12,.35],[19.02,.12]].forEach(([p,a])=>voice(n+p,t,2.2/(1+p/12),v*a,{type:'sine'}));
+const celesta=(n,t,v)=>{voice(n,t,1.6,v,{type:'sine'});voice(n+19.02,t,.5,v*.3,{type:'sine'});};
+const choir=(n,t,len,v)=>[750,1150].forEach(b=>voice(n,t,len,v,{band:b,vib:1,att:len*.4,det:[-6,6]}));
+const brass=(n,t,len,v)=>voice(n,t,len,v,{det:[-5,5],cut:900,att:.05});
+const timp=(t,v)=>{sweep(95,45,t,.5,v,'sine');noise(t,.12,250,v*.5);};
+const CH=[[45,57,60,64],[41,57,60,65],[38,57,62,65],[40,56,59,64]];
+const THEME=[69,0,72,0,76,0,75,0, 69,0,72,0,77,0,76,0, 74,0,72,0,69,0,65,0, 68,0,71,0,64,0,0,0];
+play=(s,t)=>{
+  const b=s%8,i=Math.floor(s/8)%4,ch=CH[i],n=THEME[s%32],bar=240/(MOOD[mood][0]+boost);
+  if(mood==='calm'){
+    if(b===0){ch.slice(1).forEach(x=>strings(x,t,bar*1.1,.022));piano(ch[0],t,.1);}
+    if(n)celesta(n+12,t,.11);
+  }else if(mood==='uneasy'){
+    if(b===0){strings(ch[0],t,bar*1.2,.07);strings(ch[0]+6,t,bar*1.2,.025);}
+    if(n&&s%64<32)piano(n,t,.13);
+    if(b===6&&i%2)celesta(n||87,t,.05);
+  }else if(mood==='tense'){
+    strings(b%2?ch[0]:ch[0]-12,t,.22,.09);
+    if(b===0){choir(ch[2],t,bar,.07);strings(ch[3]+13,t,bar,.015);timp(t,.5);}
+    if(b===3)timp(t,.25);
+    if(n&&s%8===4)piano(n-12,t,.1);
+  }else if(mood==='chase'){
+    strings([45,45,57,45,46,45,56,51][b],t,.16,.12);
+    if([0,3,6].includes(b)){brass(ch[1],t,.3,.08);brass(ch[1]+6,t,.3,.05);}
+    timp(t,b%2?.2:.55);
+    if(b===0)choir(ch[3]+12,t,bar,.09);
+    if(n)strings(n+12,t,.4,.06);
+  }else if(mood==='dawn'){
+    if(b===0){[48,55,64,67].forEach(x=>strings(x+[0,-7,-3,-5][i],t,bar*1.2,.03));}
+    if(n)piano(n+3,t,.12);
+  }else{
+    if(n)piano(n-12,t,.12);
+    if(b===0)choir(ch[1],t,bar,.04);
+  }
+  if(['uneasy','tense','chase'].includes(mood)&&s%4<2)sweep(70,35,t,.18,s%4?.2:.4,'sine');
+};
+/* ---- realism: texture, soft light and depth ---- */
+const FX='<filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>'
++'<filter id="mat" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">'
++'<feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="3" seed="4" result="warp"/>'
++'<feDisplacementMap in="SourceGraphic" in2="warp" scale="3" xChannelSelector="R" yChannelSelector="G" result="rough"/>'
++'<feTurbulence type="fractalNoise" baseFrequency=".035 .06" numOctaves="5" seed="9"/>'
++'<feDiffuseLighting surfaceScale="2.2" diffuseConstant="1.25" lighting-color="#fff"><feDistantLight azimuth="235" elevation="52"/></feDiffuseLighting>'
++'<feComposite in2="rough" operator="arithmetic" k1=".8" k3=".25"/></filter>'
++'<linearGradient id="depth" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></linearGradient>';
+const rDraw=draw;
+draw=id=>{
+  rDraw(id);
+  const svg=$('art').firstChild;
+  svg.querySelector('defs').insertAdjacentHTML('beforeend',FX);
+  const base=document.createElementNS('http://www.w3.org/2000/svg','g');
+  base.setAttribute('filter','url(#mat)');
+  [...svg.children].slice(1,-1).forEach(el=>base.append(el));
+  svg.insertBefore(base,svg.lastChild);
+  base.querySelectorAll('.flicker,.drift').forEach(el=>el.setAttribute('filter','url(#soft)'));
+  svg.lastChild.insertAdjacentHTML('beforebegin','<rect width="320" height="150" fill="url(#depth)"/>');
+};
 reset();draw('start');
 const begin=document.createElement('button');begin.textContent='1. Start the film';
 begin.onclick=()=>{startAudio();go('start');};$('choices').append(begin);
